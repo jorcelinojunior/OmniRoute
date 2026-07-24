@@ -43,6 +43,7 @@ import {
   getCodexRequestDefaults,
   getClaudeCodeCompatibleRequestDefaults,
   providerText,
+  validationBadgeProps,
   ERROR_TYPE_LABELS,
   formatTimeAgo,
 } from "../../providerPageHelpers";
@@ -418,7 +419,10 @@ export default function EditConnectionModal({
         }),
       });
       const data = await res.json();
-      setValidationResult(data.valid ? "success" : "failed");
+      // Tri-state: an `unsupported` provider (no reliable session probe) must not
+      // render as "Invalid" — mirror AddApiKeyModal (#5565). unsupported never
+      // marks the connection active (that is gated on data.valid below).
+      setValidationResult(data.valid ? "success" : data.unsupported ? "unsupported" : "failed");
     } catch {
       setValidationResult("failed");
     } finally {
@@ -516,7 +520,7 @@ export default function EditConnectionModal({
             });
             const data = await res.json();
             isValid = !!data.valid;
-            setValidationResult(isValid ? "success" : "failed");
+            setValidationResult(isValid ? "success" : data.unsupported ? "unsupported" : "failed");
           } catch {
             setValidationResult("failed");
           } finally {
@@ -868,11 +872,15 @@ export default function EditConnectionModal({
                 hint={t("searchEngineIdHint")}
               />
             )}
-            {validationResult && (
-              <Badge variant={validationResult === "success" ? "success" : "error"}>
-                {validationResult === "success" ? t("valid") : t("invalid")}
-              </Badge>
-            )}
+            {validationResult &&
+              (() => {
+                const badge = validationBadgeProps(validationResult);
+                return (
+                  <Badge variant={badge.variant}>
+                    {providerText(t, badge.labelKey, badge.fallback)}
+                  </Badge>
+                );
+              })()}
             <button
               type="button"
               className="text-sm text-text-muted hover:text-text-primary flex items-center gap-1"
