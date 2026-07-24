@@ -39,6 +39,8 @@ export interface ArenaRecaptchaDeps {
 }
 
 const defaultDeps: ArenaRecaptchaDeps = { acquireBrowserContext, openPage };
+const ARENA_UA =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 /** Shape of the grecaptcha Enterprise API injected on arena.ai (browser-side). */
 interface GrecaptchaWindow {
@@ -92,14 +94,24 @@ export async function mintArenaRecaptchaToken(
   if (!cookie || !cookie.trim()) return null;
 
   let page: Awaited<ReturnType<typeof openPage>> | null = null;
+  let ownPage = false;
   try {
     const pooled: PooledContext = await deps.acquireBrowserContext(CONTEXT_KEY, {
       cookieDomain: "arena.ai",
-      cookieString: cookie,
+      // Mint ANONYMOUSLY — do NOT inject the session cookie. The reCAPTCHA v3 token
+      // is not session-bound, and injecting arena-auth crashes arena's edge
+      // middleware (500 MIDDLEWARE_INVOCATION_FAILED) so grecaptcha never loads and
+      // the mint times out. Session auth stays in the executor's TLS call; the pool
+      // browser only needs to run grecaptcha, which works fine anonymously.
       warmupUrl: ARENA_ORIGIN,
+      userAgent: ARENA_UA,
     });
-    page = await deps.openPage(pooled);
-    if (page.url() !== ARENA_ORIGIN) {
+    // Reuse the warm page (already on arena.ai with grecaptcha loaded) when the pool
+    // provides one — that keeps each mint at grecaptcha's ~200ms instead of paying a
+    // fresh page load. Only close pages we open ourselves.
+    ownPage = !pooled.warmupPage;
+    page = pooled.warmupPage ?? (await deps.openPage(pooled));
+    if (!page.url().startsWith("https://arena.ai")) {
       await page.goto(ARENA_ORIGIN, { waitUntil: "domcontentloaded", timeout: 30000 });
     }
     const token = await executeInPage(page, ARENA_RECAPTCHA_SITE_KEY, ARENA_RECAPTCHA_ACTION);
@@ -114,6 +126,6 @@ export async function mintArenaRecaptchaToken(
     log?.warn?.("arenaRecaptcha", `mint failed: ${msg}`);
     return null;
   } finally {
-    if (page) await page.close().catch(() => undefined);
+    if (page && ownPage) await page.close().catch(() => undefined);
   }
 }
