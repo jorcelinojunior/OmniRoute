@@ -11,6 +11,7 @@ import { v7 as uuidv7 } from "uuid";
 import { BaseExecutor, type ExecuteInput } from "./base.ts";
 import { tlsFetchLMArena, TlsClientUnavailableError } from "../services/lmarenaTlsClient.ts";
 import { readLMArenaCookie, reconstructLMArenaCookie } from "./lmarena/cookie.ts";
+import { mintArenaRecaptchaToken } from "../services/arenaRecaptcha.ts";
 import {
   LMARENA_STREAM_URL,
   LMARENA_USER_AGENT,
@@ -127,6 +128,14 @@ export class LMArenaExecutor extends BaseExecutor {
       string,
       unknown
     >;
+
+    // Mint a fresh reCAPTCHA v3 token when none was supplied manually: arena.ai
+    // 403s create-evaluation without it (services/arenaRecaptcha.ts). No-op if the
+    // browser pool is disabled or minting fails — falls back to the null token.
+    if (!transformedBody.recaptchaV3Token) {
+      const minted = await mintArenaRecaptchaToken({ cookie, log: log ?? undefined });
+      if (minted) transformedBody.recaptchaV3Token = minted;
+    }
 
     log?.info?.(
       "LMArenaExecutor",
